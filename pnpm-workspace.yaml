@@ -21,6 +21,7 @@ catalog:
   pathe: ^2.0.3
   qrcode: ^1.5.4
   reka-ui: ^2.9.2
+  sass-embedded: ^1.99.0
   tailwind-merge: ^3.5.0
   tailwindcss: ^4.2.2
   tinyglobby: ^0.2.15

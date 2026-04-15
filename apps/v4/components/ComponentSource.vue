@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { HTMLAttributes } from 'vue'
+import { loadDemoSource } from '~/custom/lib/demo-loader'
 import { fixImport } from '~/lib/registry-utils'
 import { cn } from '~/lib/utils'
 import { getIconForLanguageExtension } from './Icons'
@@ -17,7 +18,9 @@ const props = withDefaults(defineProps<{
   collapsible: true,
 })
 
-const code = fixImport((await import(`@/components/demo/${props.name}.${props.language}?raw`)).default)
+const code = props.name
+  ? fixImport(await loadDemoSource(props.name, props.language))
+  : ''
 </script>
 
 <template>

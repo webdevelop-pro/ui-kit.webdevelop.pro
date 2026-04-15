@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { HTMLAttributes } from 'vue'
+import { loadDemoComponent } from '~/custom/lib/demo-loader'
 
 const props = defineProps<{
   name: string
@@ -19,7 +20,7 @@ const Component = props.type === 'block'
         loader: () => import(`@/registry/new-york-v4/charts/${props.name}.vue`),
       })
     : defineAsyncComponent({
-        loader: () => import(`@/components/demo/${props.name}.vue`),
+        loader: () => loadDemoComponent(props.name),
       })
 </script>
 

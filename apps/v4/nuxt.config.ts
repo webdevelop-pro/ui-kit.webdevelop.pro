@@ -1,11 +1,16 @@
 import tailwindcss from '@tailwindcss/vite'
+import { resolve } from 'pathe'
 
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
   compatibilityDate: '2025-05-05',
   devtools: { enabled: true },
   srcDir: '.',
-  css: ['~/assets/css/main.css', 'vue-sonner/style.css'],
+  css: ['~/assets/css/main.css', '~/custom/theme/tokens.css', 'vue-sonner/style.css'],
+  alias: {
+    '@ui-kit': resolve(__dirname, '../../ui-kit'),
+    'UiKit': resolve(__dirname, '../../ui-kit/src'),
+  },
   modules: ['@nuxtjs/color-mode', '@nuxt/fonts', '@nuxt/content', 'nuxt-shiki', 'nuxt-og-image', '@nuxt/image'],
   components: [
     { path: '~/components', ignore: ['_internal/*', '_internal/**/*', 'examples/*', 'examples/**/*'] },
@@ -86,6 +91,17 @@ export default defineNuxtConfig({
     plugins: [tailwindcss() as any],
     ssr: {
       noExternal: ['@tabler/icons-vue'],
+    },
+    css: {
+      preprocessorOptions: {
+        scss: {
+          additionalData: `
+            @use 'UiKit/styles/_colors.scss' as *;
+            @use 'UiKit/styles/_variables.scss' as *;
+            @use 'UiKit/styles/_mixins.scss' as *;
+          `,
+        },
+      },
     },
   },
   build: {

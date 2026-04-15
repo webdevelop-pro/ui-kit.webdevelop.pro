@@ -31,6 +31,9 @@
     "test": "pnpm --filter shadcn-vue test",
     "taze": "taze --ignore-paths \"deprecated/**\" -frI"
   },
+  "dependencies": {
+    "sass-embedded": "catalog:"
+  },
   "devDependencies": {
     "@antfu/eslint-config": "^6.6.1",
     "@commitlint/cli": "^20.2.0",
