@@ -1,0 +1,83 @@
+name: Publish ui-primitives (GitHub Packages)
+
+# Fork-specific publishing pipeline for @webdevelop-pro/ui-primitives.
+# Triggered by pushing a tag matching `primitives-v*` (e.g. `primitives-v0.0.1`),
+# or manually via workflow_dispatch (with optional dry-run).
+#
+# Why a separate tag namespace: upstream shadcn-vue uses `v*` tags for the CLI.
+# We use `primitives-v*` so our publish workflow never collides with upstream's
+# (which is also guarded with `if: github.repository == 'unovue/shadcn-vue'`).
+#
+# Auth: GitHub Packages uses the built-in GITHUB_TOKEN. The job grants
+# `packages: write` permission so the token can publish under the
+# webdevelop-pro org's package namespace.
+
+on:
+  push:
+    tags:
+      - 'primitives-v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (build + pack but skip publish)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+jobs:
+  publish:
+    # Belt-and-suspenders: only run under our fork's GitHub repo.
+    if: github.repository == 'webdevelop-pro/ui-kit.webdevelop.pro'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Enable Corepack (pulls pnpm from packageManager field)
+        run: |
+          npm install -g corepack@latest
+          corepack enable
+          pnpm --version
+
+      - name: Setup Node + GitHub Packages registry
+        uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: pnpm
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@webdevelop-pro'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build @webdevelop-pro/ui-primitives
+        run: pnpm --filter @webdevelop-pro/ui-primitives build
+
+      - name: Show built dist
+        working-directory: packages/ui-primitives
+        run: ls -la dist/ && du -sh dist/
+
+      - name: Verify package metadata
+        working-directory: packages/ui-primitives
+        run: |
+          node -e "const p=require('./package.json'); console.log('name:',p.name,'version:',p.version); console.log('exports:',JSON.stringify(p.exports,null,2)); if(!p.publishConfig||p.publishConfig.registry!=='https://npm.pkg.github.com'){throw new Error('publishConfig.registry not set to GitHub Packages')}"
+
+      - name: Publish (dry run)
+        if: ${{ inputs.dry_run == true }}
+        working-directory: packages/ui-primitives
+        run: pnpm publish --dry-run --no-git-checks --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish to GitHub Packages
+        if: ${{ inputs.dry_run != true }}
+        working-directory: packages/ui-primitives
+        run: pnpm publish --no-git-checks --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

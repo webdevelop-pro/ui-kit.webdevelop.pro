@@ -1,0 +1,211 @@
+/* eslint-disable no-console -- progress logging is intentional for this build script. */
+
+/**
+ * sync-from-registry.ts
+ *
+ * Single source of truth for primitive component source: the shadcn-vue v4
+ * registry at `apps/v4/registry/new-york-v4/ui/`. This script mirrors each
+ * component dir into `packages/ui-primitives/src/<name>/`, rewrites the two
+ * `@/`-aliased import patterns to relative paths, and regenerates the
+ * `src/index.ts` barrel + the `package.json#exports` map.
+ *
+ * Run via `pnpm --filter @webdevelop-pro/ui-primitives sync` (uses tsx).
+ *
+ * Idempotent: each component dir is wiped & rewritten on every run. Files
+ * outside the per-component dirs (`src/lib/`, `src/index.ts`) are touched
+ * only when the script regenerates them.
+ */
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const pkgRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
+const repoRoot = path.resolve(pkgRoot, '../..')
+const registryUiDir = path.join(repoRoot, 'apps/v4/registry/new-york-v4/ui')
+const srcDir = path.join(pkgRoot, 'src')
+
+const SKIP_TOPLEVEL = new Set(['_registry.ts'])
+
+/**
+ * Components excluded from the published package. Document the reason here so
+ * a future maintainer (or sync-script reviewer) understands the gap.
+ */
+const SKIP_COMPONENTS: Record<string, string> = {
+  carousel: 'TS2742: embla-carousel-vue\'s useEmblaCarousel return type references embla-carousel through pnpm\'s isolated store path, making the inferred .d.ts non-portable. Will re-include once we patch the source with explicit type annotations or upstream fixes the inference. See PHASE_3_6_VERIFICATION.md.',
+}
+
+/** Subdirs of src/ that the sync script must leave alone. */
+const PROTECTED_SUBDIRS = new Set(['lib'])
+
+interface SyncReport {
+  components: string[]
+  externals: Set<string>
+  warnings: { component: string, file: string, line: string }[]
+}
+
+function rewriteImports(content: string): { content: string, remainingAt: string[] } {
+  // @/registry/new-york-v4/ui/<name>/<rest> → ../<name>/<rest>
+  // (Matches anywhere in the source, in single or double quotes.)
+  let out = content.replace(/(['"])@\/registry\/new-york-v4\/ui\//g, '$1../')
+  // @/lib/utils  → ../lib/utils
+  out = out.replace(/(['"])@\/lib\/utils(['"/])/g, '$1../lib/utils$2')
+
+  const remainingAt: string[] = []
+  for (const m of out.matchAll(/from\s+['"](@\/[^'"]+)['"]/g)) {
+    remainingAt.push(m[1])
+  }
+  return { content: out, remainingAt }
+}
+
+function collectExternals(content: string, target: Set<string>): void {
+  for (const m of content.matchAll(/from\s+['"]([^'"]+)['"]/g)) {
+    const spec = m[1]
+    // Externals = anything not relative, not absolute, not virtual.
+    if (spec.startsWith('.') || spec.startsWith('/'))
+      continue
+    if (spec.startsWith('node:'))
+      continue
+    // Strip subpath: "@scope/pkg/sub" → "@scope/pkg"; "pkg/sub" → "pkg"
+    const norm = spec.startsWith('@')
+      ? spec.split('/').slice(0, 2).join('/')
+      : spec.split('/')[0]
+    target.add(norm)
+  }
+}
+
+async function rmrf(dir: string): Promise<void> {
+  await fs.rm(dir, { recursive: true, force: true })
+}
+
+async function listComponentDirs(): Promise<string[]> {
+  const entries = await fs.readdir(registryUiDir, { withFileTypes: true })
+  return entries
+    .filter(e => e.isDirectory() && !SKIP_TOPLEVEL.has(e.name))
+    .map(e => e.name)
+    .sort()
+}
+
+async function pruneOrphanedSrcDirs(keep: Set<string>): Promise<string[]> {
+  const removed: string[] = []
+  const entries = await fs.readdir(srcDir, { withFileTypes: true })
+  for (const e of entries) {
+    if (!e.isDirectory())
+      continue
+    if (PROTECTED_SUBDIRS.has(e.name))
+      continue
+    if (keep.has(e.name))
+      continue
+    await rmrf(path.join(srcDir, e.name))
+    removed.push(e.name)
+  }
+  return removed
+}
+
+async function syncComponent(name: string, report: SyncReport): Promise<void> {
+  const fromDir = path.join(registryUiDir, name)
+  const toDir = path.join(srcDir, name)
+  await rmrf(toDir)
+  await fs.mkdir(toDir, { recursive: true })
+
+  const files = await fs.readdir(fromDir, { withFileTypes: true })
+  for (const f of files) {
+    if (!f.isFile())
+      continue
+    const fromFile = path.join(fromDir, f.name)
+    const toFile = path.join(toDir, f.name)
+
+    // Only rewrite text-like sources; copy others verbatim.
+    if (/\.(?:vue|ts|tsx|js|mjs|cjs)$/.test(f.name)) {
+      const raw = await fs.readFile(fromFile, 'utf8')
+      const { content, remainingAt } = rewriteImports(raw)
+      collectExternals(content, report.externals)
+      for (const r of remainingAt) {
+        report.warnings.push({ component: name, file: f.name, line: r })
+      }
+      await fs.writeFile(toFile, content, 'utf8')
+    }
+    else {
+      await fs.copyFile(fromFile, toFile)
+    }
+  }
+}
+
+function buildBarrel(components: string[]): string {
+  const lines = [
+    '// AUTO-GENERATED by scripts/sync-from-registry.ts. Do not edit by hand.',
+    'export { cn } from \'./lib/utils\';',
+    '',
+    ...components.map(c => `export * from './${c}';`),
+    '',
+  ]
+  return lines.join('\n')
+}
+
+async function regenerateBarrel(components: string[]): Promise<void> {
+  await fs.writeFile(path.join(srcDir, 'index.ts'), buildBarrel(components), 'utf8')
+}
+
+async function regenerateExports(components: string[]): Promise<void> {
+  const pkgPath = path.join(pkgRoot, 'package.json')
+  const pkg = JSON.parse(await fs.readFile(pkgPath, 'utf8'))
+  const exportsMap: Record<string, { types: string, import: string }> = {
+    '.': { types: './dist/index.d.ts', import: './dist/index.js' },
+    './lib/utils': { types: './dist/lib/utils.d.ts', import: './dist/lib/utils.js' },
+  }
+  for (const c of components) {
+    exportsMap[`./${c}`] = {
+      types: `./dist/${c}/index.d.ts`,
+      import: `./dist/${c}/index.js`,
+    }
+  }
+  pkg.exports = exportsMap
+  await fs.writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8')
+}
+
+async function main(): Promise<void> {
+  const registryComponents = await listComponentDirs()
+  const skipped = registryComponents.filter(c => c in SKIP_COMPONENTS)
+  const components = registryComponents.filter(c => !(c in SKIP_COMPONENTS))
+  const report: SyncReport = { components, externals: new Set(), warnings: [] }
+
+  console.log(`[sync] Found ${registryComponents.length} component dirs in ${path.relative(repoRoot, registryUiDir)}`)
+  if (skipped.length) {
+    console.log(`[sync] Skipping ${skipped.length} component(s) per SKIP_COMPONENTS:`)
+    for (const c of skipped) console.log(`         - ${c}: ${SKIP_COMPONENTS[c]}`)
+  }
+
+  for (const c of components) {
+    await syncComponent(c, report)
+  }
+
+  const pruned = await pruneOrphanedSrcDirs(new Set(components))
+  if (pruned.length) {
+    console.log(`[sync] Pruned ${pruned.length} orphaned src/ subdir(s): ${pruned.join(', ')}`)
+  }
+
+  await regenerateBarrel(components)
+  await regenerateExports(components)
+
+  // Also collect externals from src/lib/utils.ts so we don't miss anything baseline.
+  const utilsSrc = await fs.readFile(path.join(srcDir, 'lib/utils.ts'), 'utf8')
+  collectExternals(utilsSrc, report.externals)
+
+  console.log(`[sync] Wrote ${components.length} components to ${path.relative(repoRoot, srcDir)}/<name>/`)
+  console.log(`[sync] Regenerated src/index.ts barrel and package.json#exports`)
+  console.log(`[sync] External dependencies referenced:`)
+  for (const e of [...report.externals].sort()) console.log(`         - ${e}`)
+
+  if (report.warnings.length) {
+    console.warn(`\n[sync] WARNING: ${report.warnings.length} unrewritten @/ import(s) left in source:`)
+    for (const w of report.warnings) {
+      console.warn(`         ${w.component}/${w.file}: ${w.line}`)
+    }
+    console.warn(`\n         Fix manually or extend rewriteImports() in this script.\n`)
+    process.exitCode = 2
+  }
+}
+
+main().catch((err) => {
+  console.error('[sync] FAILED:', err)
+  process.exit(1)
+})
