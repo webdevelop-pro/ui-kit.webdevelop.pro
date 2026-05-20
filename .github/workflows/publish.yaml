@@ -37,13 +37,14 @@ jobs:
     # pull_request event from not forked repo
     # pull_request_target event with label "🚀request-deploy" from forked repo
     if: ${{
+      github.repository == 'unovue/shadcn-vue' && (
       github.event_name == 'push' ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false) ||
       (github.event_name == 'pull_request_target' &&
       github.event.action == 'labeled' &&
       github.event.pull_request.head.repo.fork == true &&
-      contains(github.event.label.name, '🚀request-deploy'))
+      contains(github.event.label.name, '🚀request-deploy')))
       }}
 
     steps:

@@ -12,6 +12,7 @@ on:
 
 jobs:
   release:
+    if: github.repository == 'unovue/shadcn-vue'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,6 +30,7 @@ jobs:
           GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
 
   npm:
+    if: github.repository == 'unovue/shadcn-vue'
     runs-on: ubuntu-latest
     permissions:
       id-token: write

@@ -13,6 +13,7 @@
     "pnpm": ">=9.6.0"
   },
   "scripts": {
+    "preinstall": "node -e \"if(!/pnpm/.test(process.env.npm_config_user_agent||''))throw new Error('Use pnpm in this repo. See README.WEBDEVELOP.md')\"",
     "dev": "pnpm --filter v4 dev",
     "build": "pnpm --filter v4 build",
     "preview": "pnpm --filter v4 preview",
